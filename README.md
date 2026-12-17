@@ -1,12 +1,26 @@
 # Credit Fidelity | Multi-Turn LLM Reinforcement Learning
 
-> Research portfolio · Mohan V S · AI & Robotics
+<div align="center">
 
-<img src="assets/mohan.jpg" alt="Mohan V S" width="130" align="right">
+<a href="https://github.com/Mohan404040"><img src="https://github.com/Mohan404040.png?size=110" width="92" alt="Mohan V S GitHub profile avatar" /></a>
 
-**[Mohan V S](https://github.com/Mohan404040)** — research author, Dayananda Sagar University.
+**Mohan V S** · AI & Robotics · Dayananda Sagar University
+
+[![Typing SVG](https://readme-typing-svg.demolab.com?font=Inter&size=19&duration=3400&pause=1000&color=2F81F7&center=true&vCenter=true&width=730&lines=LLM%20Reinforcement%20Learning;Causal%20Credit%20Assignment%20and%20Counterfactual%20Replay)](https://git.io/typing-svg)
+
+[GitHub](https://github.com/Mohan404040) · [LinkedIn](https://www.linkedin.com/in/mohan077/) · [Portfolio](https://mohan-v-s-aiml-portfolio.lovable.app/)
+
+</div>
+
+---
+
+**[Mohan V S](https://github.com/Mohan404040)** — research co-author, Dayananda Sagar University. Official co-author names are preserved below.
 
 Can an LLM agent solve a task while assigning learning credit to the wrong actions? This research evaluates that question using controlled environments with known causal turns, reproducible replay and quantitative attribution metrics.
+
+[![Python](https://img.shields.io/badge/Python-Reproducible_Research-3776AB?logo=python&logoColor=white)](src/) [![Method](https://img.shields.io/badge/Methods-GRPO_%7C_LoRA_%7C_Replay-7957D5)](notebooks/) [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+
+**[Source code](src/credit_fidelity/)** · **[Experiments](notebooks/)** · **[Paper files](paper/)**
 
 ## Results at a glance
 
