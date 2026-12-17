@@ -1,0 +1,10 @@
+[project]
+name = "credit-fidelity"
+version = "0.1.0"
+description = "A benchmark for measuring credit-assignment fidelity in multi-turn LLM RL"
+authors = [{name = "Shubhanandan T Y"}, {name = "Mohan V S"}, {name = "Aarush Kandukoori"}, {name = "Akanksh Gowda M R"}, {name = "Jeevan H M"}, {name = "Bharath Kumar Shanmugam"}, {name = "Puneeth N"}]
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "scipy>=1.10", "matplotlib>=3.7"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

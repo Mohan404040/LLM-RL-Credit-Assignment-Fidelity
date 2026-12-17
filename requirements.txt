@@ -1,0 +1,9 @@
+numpy>=1.24
+scipy>=1.10
+matplotlib>=3.7
+# for the GPU training/audit notebooks (not needed for CPU fidelity analysis):
+torch>=2.0
+transformers>=4.44
+peft>=0.11
+accelerate>=0.30
+safetensors>=0.4

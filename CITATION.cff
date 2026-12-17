@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use this benchmark, please cite the following."
+title: "Measuring Credit-Assignment Fidelity in Multi-Turn LLM Reinforcement Learning"
+authors:
+  - given-names: "Shubhanandan"
+    family-names: "T Y"
+  - given-names: "Mohan"
+    family-names: "V S"
+  - given-names: "Aarush"
+    family-names: "Kandukoori"
+  - given-names: "Akanksh"
+    family-names: "Gowda M R"
+  - given-names: "Jeevan"
+    family-names: "H M"
+  - given-names: "Bharath Kumar"
+    family-names: "Shanmugam"
+  - given-names: "Puneeth"
+    family-names: "N"
+year: 2026
+notes: "Manuscript in preparation."
+repository-code: "https://github.com/Mohan404040/LLM-RL-Credit-Assignment-Fidelity"

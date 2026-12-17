@@ -1,0 +1,169 @@
+\documentclass[10pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx,booktabs,amsmath,amssymb,hyperref,xcolor,natbib,authblk,caption}
+\usepackage[T1]{fontenc}
+\hypersetup{colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue}
+\captionsetup{font=small}
+\title{\textbf{Measuring Credit-Assignment Fidelity in\\Multi-Turn LLM Reinforcement Learning}}
+\author{Shubhanandan T Y}
+\affil{Independent Research \\ \texttt{2026}}
+\date{}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent Reinforcement learning (RL) for multi-turn LLM agents is evaluated almost exclusively by final task success---a metric that is blind to whether the learning signal assigns credit to the turns that actually caused the outcome. We introduce a benchmark that measures credit-assignment \emph{fidelity} directly, using controlled text environments whose causally-decisive turns are known by construction, so that any attribution method's per-turn advantage can be scored against ground truth. Auditing the dominant method family, we find that group-relative policy optimization (GRPO) with trajectory-level returns assigns credit no better than chance (causal AUC $=0.500$, zero variance) even as agents reach 100\% task success---success and credit-correctness are decoupled. We show that a widely-used $\lambda$-decay heuristic's apparent competence is an artifact of \emph{position bias}: it is elevated only when the causal turn is terminal and collapses to chance when the causal turn is uniformly placed. Counterfactual branching recovers true causal structure wherever outcomes vary (causal AUC 0.78--0.93 on controlled policies; 0.635 on a trained LLM policy), and under stochastic outcomes, common-random-number branching drives spurious credit to exactly zero where naive resampling leaks substantial false signal. Finally, we characterize a fundamental \emph{measurability limit}: on fully-converged deterministic policies all outcome-based attribution degenerates to chance, so credit is measurable only during learning. All findings hold across horizons ($H\in\{6,12\}$) and model scales (Qwen2.5-0.5B/1.5B) and were obtained on free-tier GPUs. We release the benchmark as an instrument for auditing, not merely deploying, credit-assignment methods.
+\end{abstract}
+
+\section{Introduction}
+Training LLM agents to act over multiple turns increasingly relies on reinforcement learning from sparse, outcome-level rewards \citep{zhang2026survey}. A single terminal reward---did the task succeed---must be distributed across every intermediate turn of the episode. This is the credit-assignment problem, and in the multi-turn agentic setting it is acute: episodes span many decision steps, transitions are stochastic, and the reward is delayed to the end, so the naive signal becomes increasingly uninformative about \emph{which} turn mattered.
+
+The prevailing method, GRPO \citep{shao2024grpo}, sidesteps explicit credit assignment altogether: it computes a single group-normalized return for each complete trajectory and broadcasts that scalar to every turn. Whether this crude allocation is adequate is judged, in practice, by exactly one downstream quantity---whether task success improved over training.
+
+We argue this evaluation is fundamentally incomplete. Task success can improve for reasons that have nothing to do with correct credit. A policy can drift toward good behavior while the learning signal simultaneously rewards irrelevant turns and punishes decisive ones, because the \emph{aggregate} gradient still points roughly uphill. The correctness of per-turn credit and the improvement of final success are distinct properties, and the field has proceeded as though the first were implied by the second. The difficulty is that, without ground truth for which turns caused the reward, credit correctness has been unmeasurable. Prior work has only been able to infer it indirectly: \citet{kazemnejad2024vineppo}, for instance, show that learned value networks ``barely outperform a random baseline when comparing alternative steps,'' a strong hint that credit quality is poor---but established via downstream reasoning accuracy rather than direct measurement.
+
+This paper makes the question direct. Our contributions are:
+\begin{itemize}\itemsep2pt
+\item A family of controlled multi-turn environments whose causally-decisive turns are known analytically, enabling per-turn credit to be scored against ground truth (\S3.1).
+\item Fidelity metrics---causal AUC, mass-on-causal, sign accuracy---together with a degeneracy filter that distinguishes ``credit at chance'' from ``no credit signal at all'' (\S3.2--3.3).
+\item An audit showing that GRPO trajectory smearing is exactly chance-level, and that $\lambda$-decay's apparent competence is position bias rather than attribution, replicated across seeds, horizons, and model scales (\S5.1--5.2, \S5.4).
+\item Evidence that counterfactual branching recovers true credit wherever outcomes vary, a budget-aware allocation result, a variance-reduction result under noise, and a characterization of the fundamental limit beyond which no outcome-based method can measure credit (\S5.3, \S5.5, \S6).
+\end{itemize}
+
+\begin{figure*}[t]\centering
+\includegraphics[width=0.92\textwidth]{fig1_method.png}
+\caption{\textbf{The fidelity benchmark.} An episode has a known causal turn (shaded). Three attribution methods---trajectory smearing (GRPO), $\lambda$-decay, and counterfactual branching---each produce per-turn advantages $A_t$, which are scored against the ground-truth causal mask by our fidelity metrics. Because the causal structure is known by construction, we can measure whether credit is \emph{correct}, not merely whether task success improved.}
+\label{fig:method}
+\end{figure*}
+
+\section{Related Work}
+\textbf{Credit assignment in LLM RL.} A recent survey \citep{zhang2026survey} catalogs 47 credit-assignment methods and frames the problem as central to agentic RL, distinguishing reasoning RL---where credit is distributed across tokens within a single chain of thought---from agentic RL, where multi-turn environment interaction with stochastic transitions and long horizons makes episode-level credit increasingly uninformative. GRPO \citep{shao2024grpo} is the dominant group-based algorithm; it assigns one group-normalized return to the entire trajectory, precisely the ``trajectory smearing'' baseline we audit. A parallel line studies process reward models (PRMs), which score reasoning at the step level rather than the outcome level; \citet{zheng2025prmsurvey} survey this design space. Our contribution is orthogonal to both lines: rather than proposing another estimator or reward model, we build an instrument to measure whether the credit any method produces is actually \emph{correct} against known ground truth.
+
+\textbf{Is GRPO already a process reward model?} Most directly related to our findings, \citet{sullivan2025grpo} prove that GRPO equipped with an outcome reward model is, under mild within-group token-overlap assumptions, equivalent to a PRM-aware objective with a Monte-Carlo-based PRM---i.e.\ GRPO implicitly induces step-level structure. This appears to stand in tension with our empirical result that GRPO's per-turn credit is at chance. We view the two as complementary rather than contradictory: their equivalence is theoretical and conditioned on within-group overlap of token sequences across completions, whereas our environments isolate a single causal turn among decorrelated decoys, a regime where that overlap need not translate into correct \emph{turn-level} attribution. Indeed, they identify that non-uniformly distributed process steps hinder GRPO and propose $\lambda$-GRPO as a remedy; our benchmark provides exactly the ground-truthed measurement needed to test whether such implicit or modified PRMs are empirically faithful, and our position-bias result (\S5.2) cautions that decay-based weightings can score well for reasons unrelated to attribution. Establishing whether $\lambda$-GRPO improves measured fidelity on our environments is a concrete direction their theory and our instrument jointly enable.
+
+\textbf{Finer-grained and Monte-Carlo credit.} Several methods pursue per-step signal. VinePPO \citep{kazemnejad2024vineppo} discards value networks in favor of unbiased Monte-Carlo value estimates from intermediate states, and---directly relevant to our motivation---demonstrates that value networks are near-random at ranking alternative steps in reasoning tasks. GiGPO \citep{feng2025gigpo} introduces a two-level advantage estimator (episode- and step-level) via retroactive anchor-state grouping for long-horizon LLM agents, evaluated on ALFWorld and WebShop with Qwen2.5-scale backbones. Our counterfactual-branching comparator is Monte-Carlo in spirit, closest to VinePPO; crucially, however, we use it not as a training method but as a measurement probe whose fidelity we can score. Methods such as GiGPO and $\lambda$-GRPO are natural future subjects for our benchmark.
+
+\textbf{Evaluation.} Existing agentic benchmarks measure downstream task success. To our knowledge none provide ground-truth per-turn causal structure against which credit fidelity can be scored directly, which is the gap this work addresses.
+
+\section{The Fidelity Benchmark}
+\subsection{Environments with ground-truth credit}
+We design episodic text environments in which the causally-decisive turns are known by construction, so any attribution's per-turn credit can be compared against truth. Each environment is a deterministic function of a random seed and the agent's action sequence, which enables \emph{exact} counterfactual replay.
+
+\textbf{PivotalChoice.} A chain of $H$ turns in which exactly one secret turn $t^\star$ (its location a function of the seed, uniformly distributed) determines the reward via a binary choice; all other turns are provably irrelevant. Because success is gated by a single decision, it caps at the policy's per-turn action accuracy and the environment \emph{never fully saturates}---making it the richest substrate for measurement, as advantages remain informative far longer.
+
+\textbf{KeyDoor.} The agent must take a key at one seed-determined turn $t_{\mathrm{key}}$ and open a door at the final turn $H{-}1$; success requires \emph{both}, with decoy observations at irrelevant turns. The causal set is $\{t_{\mathrm{key}}, H{-}1\}$. Because it includes the terminal turn, KeyDoor is precisely where position-biased heuristics look deceptively competent---a property we exploit as a diagnostic.
+
+\textbf{WeightedPivots.} Several pivotal turns with unequal but known contribution weights, used to test whether an attributor recovers credit \emph{magnitude}, not merely location.
+
+\subsection{Fidelity metrics}
+Let $A_t$ be the per-turn advantage assigned by a method and let $\mathcal{C}$ be the known set of causal turns. We report three metrics. \textbf{Causal AUC} is the area under the ROC of $|A_t|$ separating causal from non-causal turns (Mann--Whitney, tie-corrected); $0.5$ denotes an uninformative attributor. \textbf{Mass-on-causal} is $\sum_{t\in\mathcal{C}}|A_t| / \sum_t |A_t|$, compared to the chance level $|\mathcal{C}|/H$. \textbf{Sign accuracy} measures, on causal turns, whether $\mathrm{sign}(A_t)$ agrees with whether the correct action was taken. We report bootstrap confidence intervals over trajectories and enforce matched environment-call budgets across methods so comparisons are fair.
+
+Figure~\ref{fig:calibration} verifies these metrics are correctly calibrated: an oracle attributor that places mass exactly on causal turns scores AUC $=1.0$, a random attributor scores $\approx 0.5$, and the two heuristics fall where theory predicts.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\linewidth]{fig_calibration.png}
+\caption{\textbf{Metric calibration.} An oracle attributor scores AUC and mass $=1.0$; a random attributor sits at chance; trajectory smearing is exactly $0.5$; $\lambda$-decay is slightly above on this environment. The metrics behave as designed.}
+\label{fig:calibration}
+\end{figure}
+
+\subsection{The degeneracy filter}
+A subtlety is essential to correct measurement. When task success saturates, every trajectory in a GRPO group shares the same return, the group-normalized advantage is identically zero, and there is simply \emph{no credit signal to score}. Reporting an AUC of $0.5$ in this regime would wrongly suggest ``credit is at chance'' when in fact ``there is no credit at all.'' We therefore report, for every snapshot, the fraction of \emph{informative} groups (those with nonzero return variance) and score fidelity only where that fraction exceeds $0.5$. This distinction recurs throughout our results and, we argue, should be standard practice.
+
+\section{Experimental Setup}
+We use Qwen2.5-0.5B-Instruct and Qwen2.5-1.5B-Instruct backbones with LoRA adapters ($r{=}16$, $\alpha{=}32$). Training uses GRPO with group size $8$, $4$ groups per step, $300$ steps, learning rate $10^{-5}$, at horizons $H\in\{6,12\}$, with seeds $\{0,1,2\}$ where indicated. All runs were performed on free-tier dual-T4 GPUs (14\,GB each). To fit this budget the trainer keeps base weights in fp16 with fp32 LoRA adapters, accumulates micro-batched gradients, and computes the per-token log-probability via a gather$-$logsumexp identity that never materializes the full $\sim$150k-token vocabulary softmax---the single change that makes on-device multi-turn GRPO feasible at this memory. Advantage snapshots are saved every 10 steps for post-hoc fidelity auditing.
+
+\section{Results}
+\subsection{Trajectory smearing is chance-level}
+Across every environment, horizon, seed, and model scale we tested, GRPO's trajectory-smeared credit scores causal AUC $=0.500$---exactly chance, with zero variance---even as task success rises from ${\sim}15\%$ to $100\%$. Figure~\ref{fig:dynamics} shows the phenomenon on KeyDoor: success climbs to $1.0$ by roughly step 30 while the credit AUC never departs from $0.5$, and once success saturates the advantage signal itself vanishes (the informative-group fraction collapses to zero). Final task success and credit correctness are, empirically, decoupled. We stress that AUC $=0.500$ here is structural, almost by definition: GRPO broadcasts one scalar to every turn, so $|A_t|$ is identical across turns and cannot discriminate causal from decoy---the zero variance across all conditions is the signature of this. The contribution is not that this number is surprising but that our benchmark makes it, and the contrasting non-trivial numbers of other methods, directly measurable on the same axis.
+
+\begin{figure*}[t]\centering
+\includegraphics[width=0.92\textwidth]{fig_dynamics.png}
+\caption{\textbf{Success rises while credit stays at chance.} \emph{Left:} on KeyDoor, task success (blue) climbs to $1.0$ while GRPO's credit AUC (red) remains pinned at $0.5$ throughout the informative window. \emph{Right:} once success saturates, the fraction of informative groups collapses---there is no longer any advantage signal to attribute. This is why ``credit at chance'' and ``no credit signal'' must be distinguished.}
+\label{fig:dynamics}
+\end{figure*}
+
+\subsection{$\lambda$-decay's competence is position bias}
+A natural refinement weights recent turns more heavily: $A_t = \lambda^{H-1-t} R$. On KeyDoor this scores well above chance (causal AUC $0.766$, reaching $0.97$ early in training). But the mechanism is not attribution---it is position bias. $\lambda$-decay always concentrates weight on the final turn, which happens to be causal in KeyDoor. On PivotalChoice, where the causal turn is uniformly placed, the same method falls to $0.44$--$0.58$ across seeds and scales, straddling chance (Figure~\ref{fig:position}). A sweep over $\lambda\in\{0.5,0.7,0.9\}$ on KeyDoor yields causal AUC $0.69$--$0.77$: the effect is present across decay rates, i.e.\ structural rather than tuned. We conclude that $\lambda$-decay performs no genuine attribution; it exploits a coincidence between its fixed final-turn prior and the location of the causal turn. This is exactly the confound our two environments are designed to expose: identical method, opposite verdict, depending only on where the causal turn sits.
+
+\begin{figure*}[t]\centering
+\includegraphics[width=0.92\textwidth]{fig_position.png}
+\caption{\textbf{Position bias, isolated.} Trajectory smearing (blue) is at chance in all three panels. $\lambda$-decay (orange) is elevated on KeyDoor (causal turn terminal) but at chance on PivotalChoice (causal turn uniform). Hollow markers are degenerate snapshots (saturated success) excluded by the informativeness filter. The contrast between panels---not either panel alone---is what identifies $\lambda$'s advantage as positional.}
+\label{fig:position}
+\end{figure*}
+
+\subsection{Branching recovers true credit where outcomes vary}
+Counterfactual branching estimates each turn's contribution by replaying alternative actions with a frozen continuation and comparing outcomes: $A_t = R - \mathbb{E}[R_{\mathrm{branch}}]$. On scripted policies of controlled competence it recovers causal structure decisively---causal AUC $0.93$ (PivotalChoice) and $0.78$ (KeyDoor), with mass-on-causal and sign accuracy of $1.0$. On PivotalChoice, where $\lambda$ collapses to chance, branching's $0.93$ isolates its advantage from position bias entirely. On a trained LLM policy audited where outcomes still vary (PivotalChoice, $\lambda$-trained, sampling temperature $1.3$), branching remains the only method whose confidence interval clears chance (causal AUC $0.635$, 95\% CI $[0.573,0.698]$) versus smearing at $0.500$ and $\lambda$ at $0.537$ (Figure~\ref{fig:study2}).
+
+\begin{figure*}[t]\centering
+\includegraphics[width=0.92\textwidth]{fig_study2.png}
+\caption{\textbf{Branching recovers credit where outcome-based attribution has signal.} \emph{Left:} on scripted policies, branching (green) dominates on PivotalChoice and matches $\lambda$ on KeyDoor; the tie is expected because KeyDoor's causal turn is terminal, and the PivotalChoice panel disambiguates the two. \emph{Right:} on a trained LLM policy audited where outcomes vary, only branching clears chance.}
+\label{fig:study2}
+\end{figure*}
+
+\subsection{Scale invariance}
+Repeating the core experiments with the 1.5B backbone reproduces every finding: trajectory smearing at $0.500$, and $\lambda$ straddling chance on PivotalChoice ($0.48$--$0.56$ across seeds), with 24--30 informative snapshots per run. The effects are not artifacts of a single small model.
+
+\subsection{Budget-aware allocation and noise robustness}
+Branching is more expensive than smearing because it consumes extra environment calls. Figure~\ref{fig:allocation} shows this cost is highly compressible: an oracle allocator that branches only the two most informative turns reaches the same fidelity as exhaustive branching (AUC $0.925$) at one-third the environment-call budget, whereas a random two-turn allocator sits near chance. \emph{Where} one branches matters far more than \emph{how much}---motivating budget-aware allocation as a concrete method direction.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\linewidth]{fig_allocation.png}
+\caption{\textbf{Allocation frontier.} Oracle two-turn branching matches full branching at a third of the budget; random two-turn allocation is near chance. Fidelity is governed by allocation, not budget.}
+\label{fig:allocation}
+\end{figure}
+
+Under stochastic outcomes, branching admits a variance-reduction trick with an outsized effect. Figure~\ref{fig:noise} shows that when counterfactual branches reuse the same outcome-noise draws as the original trajectory (common random numbers, CRN), spurious credit assigned to non-causal turns is driven to \emph{exactly} zero across noise levels, whereas naive resampling leaks growing false signal (std $0.40$ at $\varepsilon{=}0.2$). CRN is essential for honest attribution in noisy environments.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\linewidth]{fig_noise.png}
+\caption{\textbf{Common random numbers eliminate spurious credit.} With CRN, non-causal turns receive exactly zero spurious credit at all noise levels; resampling leaks increasing false signal as outcome noise $\varepsilon$ grows.}
+\label{fig:noise}
+\end{figure}
+
+
+\subsection{Does misallocated credit even matter? A credit-injection probe}
+A natural objection is that if GRPO reaches 100\% success with chance-level credit, perhaps correct credit is simply unnecessary. We test this directly with a credit-injection probe that holds the causal turn's credit fixed and varies only the credit placed on non-causal (decoy) turns, measuring the area under the learning curve (AULC) over training.
+
+We first establish that credit \emph{concentration} matters at all. On PivotalChoice, scaling a concentration parameter $\rho$ that moves advantage mass onto the causal turn produces a clean dose-response (Figure~\ref{fig:dose}): steps-to-success ($\tau$) falls monotonically from $124$ at $\rho{=}0$ to $16$ at $\rho{=}1$ ($H{=}6$; $248\to18$ at $H{=}12$), and crucially, \emph{anti}-correct credit ($\rho{=}-0.5$, which actively pushes advantage onto decoys) prevents learning entirely ($\tau$ censored at the $300$-step cap, final success $0.01$). Correct credit demonstrably accelerates learning, and actively wrong credit is catastrophic.
+
+The subtler question is whether \emph{misallocated} (rather than anti-correct) credit interferes. Here a naive learning-rate-matched comparison (``smearing $\times H$ equals oracle'') is invalid under Adam, whose per-parameter normalization undoes the scalar $H$ factor; we therefore instead hold the causal turn's credit fixed and inject varying magnitudes onto decoys. Across 4 seeds on PivotalLookup (a variant where the pivotal turn queries a secret $K$-entry table the model must learn, so decoys share surface form and could in principle corrupt the shared representation), misallocated credit is \emph{inert}: AULC is $0.615\pm0.042$ (clean, no decoy credit), $0.618\pm0.045$ (decoy $+0.2$, equivalent to smearing), $0.613\pm0.040$ (decoy $+0.5$), and $0.603\pm0.044$ (decoy $-0.5$). The clean-versus-smearing gap is $+0.002$, roughly $0.05$ SEM---statistically indistinguishable (Figure~\ref{fig:inertness}).
+
+We read this as \emph{strengthening} the case for the benchmark rather than deflating it. Smearing reaches high success not because its credit is correct but because, in these tasks, misallocation happens to be inert---the decoy gradients are absorbed without derailing the causal-turn update. This is precisely why credit correctness cannot be read off task success, and why a direct fidelity instrument is needed: inertness is task- and architecture-dependent (the dose-response shows that once credit becomes \emph{anti}-correlated, learning collapses), so a method scoring at chance is operating without a safety margin that a higher-fidelity method would retain. Fidelity is a diagnostic of that margin, not a predictor of success on any single benchmark.
+
+\begin{figure*}[t]\centering
+\includegraphics[width=0.92\textwidth]{fig_doseresponse.png}
+\caption{\textbf{Credit concentration matters (dose-response).} \emph{Left:} concentrating advantage on the causal turn ($\rho\uparrow$) monotonically reduces steps-to-success; anti-correct credit ($\rho{=}-0.5$) never converges. \emph{Right:} final success collapses to near zero under anti-correct credit. Correct credit accelerates learning and wrong credit prevents it---establishing that credit is not irrelevant.}
+\label{fig:dose}
+\end{figure*}
+
+\begin{figure}[t]\centering
+\includegraphics[width=\linewidth]{fig_inertness.png}
+\caption{\textbf{Misallocated credit is inert.} Holding causal-turn credit fixed and injecting credit onto decoy turns leaves the area under the learning curve unchanged (4 seeds, PivotalLookup). Smearing ($+0.2$) is indistinguishable from clean. Misallocation does not interfere here---which is exactly why task success cannot reveal whether credit is correct.}
+\label{fig:inertness}
+\end{figure}
+
+\section{The Measurability Limit}
+A single constraint governs all outcome-based credit attribution: it requires outcome \emph{variation}. On a fully-converged deterministic policy---one succeeding on essentially every trajectory---every counterfactual branch reproduces the same successful outcome, the difference signal $R-\mathbb{E}[R_{\mathrm{branch}}]$ vanishes, and \emph{every} outcome-based method, branching included, degenerates to chance. Figure~\ref{fig:competence} makes this quantitative: as scripted-policy competence rises from moderate to near-perfect, branching's causal AUC falls from $\approx 0.80$ toward $0.5$. This is not a failure of any particular estimator but a property of the measurement problem: credit is legible only while the policy still varies its outcomes---that is, \emph{during learning}, not after convergence. It follows that credit fidelity is non-monotone in competence, peaking mid-training, and that credit quality matters precisely in the regime where we show trajectory smearing to be at chance. It also explains an initially puzzling observation: auditing a converged trained policy directly yields uniformly chance-level results until sampling temperature is raised to restore outcome variation.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\linewidth]{fig_competence.png}
+\caption{\textbf{The measurability limit.} Branching fidelity is high at moderate competence but collapses toward chance as task success approaches $1.0$: a converged deterministic policy produces no outcome variation, so no outcome-based method can recover credit. Credit is measurable only during learning.}
+\label{fig:competence}
+\end{figure}
+
+\section{Limitations}
+Our environments are deliberately controlled and small; extending ground-truthed causal structure to naturalistic agentic tasks (tool use, web navigation) is the central open problem. Several trained-policy conditions are single- or two-seed, and the trained-policy branching audit relies on a temperature-based measurement intervention; the converged-policy degeneracy of \S6 fundamentally limits post-hoc auditing of strong policies. Our metrics also distinguish \emph{realized} from \emph{structural} causality: in KeyDoor, a structurally causal ``take key'' turn contributes zero realized credit on trajectories where the later ``open door'' turn fails, which correctly lowers per-trajectory but not aggregate fidelity. We report aggregate metrics with this caveat.
+
+\section{Conclusion}
+Final-task success is blind to whether credit is correct. By building environments with known causal turns, we make credit fidelity measurable and show that the dominant training signal in multi-turn LLM RL is at chance while a common heuristic merely exploits position. Counterfactual branching recovers true credit wherever outcomes vary---efficiently, if allocated well, and robustly under noise with common random numbers---but is bounded by a fundamental measurability limit at convergence. We offer this benchmark as an instrument for the community to \emph{audit}, not merely deploy, credit-assignment methods, and hope it shifts evaluation from ``did success improve'' toward ``did the model learn credit for the right reasons.''
+
+\begin{thebibliography}{9}
+\bibitem[Feng et al.(2025)]{feng2025gigpo} Lang Feng, Zhenghai Xue, Tingcong Liu, and Bo An. Group-in-Group Policy Optimization for LLM Agent Training. \emph{arXiv:2505.10978}, 2025.
+\bibitem[Kazemnejad et al.(2024)]{kazemnejad2024vineppo} Amirhossein Kazemnejad, Milad Aghajohari, Eva Portelance, Alessandro Sordoni, Siva Reddy, Aaron Courville, and Nicolas Le Roux. VinePPO: Unlocking RL Potential For LLM Reasoning Through Refined Credit Assignment. \emph{arXiv:2410.01679}, 2024. (ICML 2025.)
+\bibitem[Shao et al.(2024)]{shao2024grpo} Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei Zhang, Mingchuan Zhang, Y.K. Li, Y. Wu, and Daya Guo. DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models. \emph{arXiv:2402.03300}, 2024. (Introduces GRPO.)
+\bibitem[Sullivan \& Koller(2025)]{sullivan2025grpo} Michael Sullivan and Alexander Koller. GRPO is Secretly a Process Reward Model. \emph{arXiv:2509.21154}, 2025.
+\bibitem[Zhang(2026)]{zhang2026survey} Chenchen Zhang. From Reasoning to Agentic: Credit Assignment in Reinforcement Learning for Large Language Models. \emph{arXiv:2604.09459}, 2026.
+\bibitem[Zheng et al.(2025)]{zheng2025prmsurvey} Congmin Zheng, Jiachen Zhu, Zhuoying Ou, Yuxiang Chen, Kangning Zhang, Rong Shan, Zeyu Zheng, Mengyue Yang, Jianghao Lin, Yong Yu, and Weinan Zhang. A Survey of Process Reward Models: From Outcome Signals to Process Supervisions for Large Language Models. \emph{arXiv:2510.08049}, 2025.
+\end{thebibliography}
+
+\end{document}
